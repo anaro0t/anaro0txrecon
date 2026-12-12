@@ -26,7 +26,12 @@ def load_wordlist(path: str | None) -> list[str]:
     return list(dict.fromkeys(words))
 
 
-async def _wildcard_ips(domain: str, resolver: Resolver) -> set[str]:
+async def _wildcard_probe(domain: str, resolver: Resolver) -> tuple[set[str], bool]:
+    """Return (stable wildcard IPs, unstable) using three random labels.
+
+    `unstable` is True when the probes disagree, in which case wildcard
+    filtering is unsafe and the caller should keep every candidate.
+    """
     probes = [f"{uuid.uuid4().hex[:12]}.{domain}" for _ in range(3)]
     found: list[set[str]] = []
     for probe in probes:
@@ -37,11 +42,13 @@ async def _wildcard_ips(domain: str, resolver: Resolver) -> set[str]:
         if ips:
             found.append(set(ips))
     if not found:
-        return set()
-    union = set().union(*found)
-    if len(found) >= 2 and set.intersection(*found):
-        return set.intersection(*found)
-    return union
+        return set(), False
+    if len(found) < 2:
+        return set(), True
+    common = set.intersection(*found)
+    if common:
+        return common, False
+    return set(), True
 
 
 async def run(
@@ -58,9 +65,11 @@ async def run(
     con.header(f"Subdomains \u00b7 {domain}")
 
     try:
-        wildcard = await _wildcard_ips(domain, resolver)
+        wildcard, unstable = await _wildcard_probe(domain, resolver)
     except DNSQueryError:
-        wildcard = set()
+        wildcard, unstable = set(), False
+    if unstable:
+        con.warn("wildcard DNS answers are inconsistent \u2192 wildcard filtering disabled")
     if wildcard:
         con.warn(f"wildcard DNS detected \u2192 {', '.join(sorted(wildcard))}")
         if not show_wildcard:

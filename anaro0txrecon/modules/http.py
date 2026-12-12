@@ -175,7 +175,8 @@ async def run(
         status = con.status(result["status"])
         line = f"{status} {con.paint('1', result['url'])}"
         if result["title"]:
-            line += f"  {con.paint('90', '\u2014')} {result['title']}"
+            dash = con.paint("90", "\u2014")
+            line += f"  {dash} {result['title']}"
         con.bullet(line)
         details = []
         if result["server"]:

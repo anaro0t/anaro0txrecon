@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "anaro0txrecon"
-version = "0.1.0"
+version = "0.1.1"
 description = "Async recon toolkit: DNS, subdomains, ports, HTTP, WHOIS/ASN, Wayback, crt.sh"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -13,15 +13,35 @@ authors = [{ name = "anaro0t" }]
 keywords = ["recon", "osint", "dns", "subdomains", "portscan", "whois", "cli"]
 classifiers = [
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Environment :: Console",
   "Topic :: Security",
 ]
+
+[project.urls]
+Homepage = "https://github.com/anaro0t/anaro0txrecon"
+Repository = "https://github.com/anaro0t/anaro0txrecon"
+Issues = "https://github.com/anaro0t/anaro0txrecon/issues"
+Changelog = "https://github.com/anaro0t/anaro0txrecon/releases"
 
 [project.scripts]
 anaro0txrecon = "anaro0txrecon.cli:main"
 
 [tool.setuptools]
 packages = ["anaro0txrecon", "anaro0txrecon.modules"]
+license-files = ["LICENSE"]
 
 [tool.setuptools.package-data]
 anaro0txrecon = ["data/*.txt"]
+
+[tool.ruff]
+target-version = "py39"
+
+[tool.ruff.lint]
+# Focused ruleset; the scanner intentionally swallows network errors
+# (BLE001/S110) because one failing host must not abort a recon run.
+select = ["E4", "E7", "E9", "F", "B", "RUF"]

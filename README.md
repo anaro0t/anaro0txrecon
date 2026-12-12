@@ -1,5 +1,7 @@
 # anaro0txrecon
 
+[![tests](https://github.com/anaro0t/anaro0txrecon/actions/workflows/tests.yml/badge.svg)](https://github.com/anaro0t/anaro0txrecon/actions/workflows/tests.yml)
+
 Async recon toolkit for the command line — **stdlib only**, no third-party dependencies.
 
 ```
@@ -77,6 +79,12 @@ Every command returns one object; `-o report.json` writes it and `--json` prints
 anaro0txrecon scan example.com --json -o report.json
 ```
 
+Pinned install of the latest release:
+
+```powershell
+python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git@v0.1.1"
+```
+
 ```json
 {
   "target": "example.com",
@@ -108,6 +116,7 @@ The tests are fully offline (DNS packet codec, port spec parser, target normalis
 * WHOIS servers rate-limit. Expect occasional `query failed` lines and slow responses.
 * The Wayback CDX API can take up to a minute for heavily archived domains; `wayback` retries once and times out at 90s per attempt.
 * TLS details are best-effort: the certificate is parsed with a small DER heuristic, without `cryptography`.
+* HTTPS probing deliberately does **not** validate certificates (`CERT_NONE`). A `200` proves the port speaks HTTP/TLS, not that the chain is trusted.
 
 ## Legal
 

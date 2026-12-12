@@ -75,13 +75,15 @@ class Console:
         self.print(f"  {self.paint('90', marker)} {text}")
 
     def ok(self, text: object) -> None:
-        self.print(f"  {self.paint('32', '\u2714')} {text}")
+        mark = self.paint("32", "\u2714")
+        self.print(f"  {mark} {text}")
 
     def warn(self, text: object) -> None:
         self.print(f"  {self.paint('33', '!')} {text}")
 
     def error(self, text: object) -> None:
-        print(f"  {self.paint('31', '\u2716')} {text}", file=sys.stderr)
+        mark = self.paint("31", "\u2716")
+        print(f"  {mark} {text}", file=sys.stderr)
 
     def note(self, text: object) -> None:
         self.print(f"  {self.paint('90', str(text))}")

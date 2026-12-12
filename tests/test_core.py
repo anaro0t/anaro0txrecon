@@ -53,7 +53,7 @@ class DNSTests(unittest.TestCase):
 class PortTests(unittest.TestCase):
     def test_named_specs(self) -> None:
         self.assertEqual(len(parse_ports("top20")), 20)
-        self.assertGreaterEqual(len(parse_ports("top100")), 60)
+        self.assertEqual(len(parse_ports("top100")), 100)
 
     def test_ranges_and_dedup(self) -> None:
         ports = [port for port, _ in parse_ports("22,80-82,80")]
@@ -63,6 +63,26 @@ class PortTests(unittest.TestCase):
     def test_invalid(self) -> None:
         with self.assertRaises(SystemExit):
             parse_ports("80-nope")
+
+
+class HTTPTests(unittest.TestCase):
+    def test_parse_head(self) -> None:
+        status, reason, headers = net._parse_head(
+            b"HTTP/1.1 301 Moved Permanently\r\n"
+            b"Location: https://example.com/\r\n"
+            b"Set-Cookie: a=1\r\n"
+            b"Set-Cookie: b=2"
+        )
+        self.assertEqual(status, 301)
+        self.assertEqual(reason, "Moved Permanently")
+        self.assertEqual(headers["location"], "https://example.com/")
+        self.assertEqual(headers["set-cookie"], "a=1, b=2")
+
+    def test_parse_head_bad_status(self) -> None:
+        status, reason, headers = net._parse_head(b"garbage\r\nX: y")
+        self.assertEqual(status, 0)
+        self.assertEqual(reason, "")
+        self.assertEqual(headers, {"x": "y"})
 
 
 class TargetTests(unittest.TestCase):

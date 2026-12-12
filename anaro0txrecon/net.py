@@ -16,7 +16,9 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-USER_AGENT = "anaro0txrecon/0.1 (+https://github.com/anaro0t/anaro0txrecon)"
+from . import __version__
+
+USER_AGENT = f"anaro0txrecon/{__version__} (+https://github.com/anaro0t/anaro0txrecon)"
 
 QTYPES = {
     "A": 1,
@@ -265,7 +267,7 @@ class DNSClient:
 class Resolver:
     """High-level resolver with CNAME following and a system fallback."""
 
-    DEFAULT_SERVERS = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+    DEFAULT_SERVERS: tuple[str, ...] = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
 
     def __init__(
         self,

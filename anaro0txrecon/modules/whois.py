@@ -101,11 +101,16 @@ async def whois_query(server: str, query: str, timeout: float = 10.0) -> str:
             pass
 
 
+def _printable(text: str) -> str:
+    """Strip control characters that some WHOIS servers embed in output."""
+    return "".join(ch if (ch.isprintable() or ch == "\t") else " " for ch in text)
+
+
 def _first(pattern_list: list[str], text: str) -> str:
     for pattern in pattern_list:
         match = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
         if match:
-            return match.group(1).strip()
+            return _printable(match.group(1).strip())
     return ""
 
 
@@ -137,11 +142,11 @@ async def whois_domain(domain: str, *, timeout: float = 10.0) -> dict:
         info["error"] = f"{server}: {exc}"
         return info
 
-    info["raw"] = raw
+    info["raw"] = _printable(raw)
     for key, patterns in FIELD_PATTERNS.items():
         info[key] = _first(patterns, raw)
-    info["nameservers"] = sorted({ns.lower().rstrip(".") for ns in NS_PATTERN.findall(raw)})
-    info["status"] = sorted({status.split()[0] for status in STATUS_PATTERN.findall(raw)})
+    info["nameservers"] = sorted({_printable(ns.lower().rstrip(".")) for ns in NS_PATTERN.findall(raw)})
+    info["status"] = sorted({_printable(status.split()[0]) for status in STATUS_PATTERN.findall(raw)})
     return info
 
 

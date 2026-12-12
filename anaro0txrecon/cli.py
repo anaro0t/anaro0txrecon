@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import re
 import sys
@@ -275,8 +276,6 @@ async def _cmd_scan(args, con, resolver) -> dict:
 # ---------------------------------------------------------------------------
 def _is_ip(value: str) -> bool:
     try:
-        import ipaddress
-
         ipaddress.ip_address(value)
         return True
     except ValueError:
@@ -288,6 +287,16 @@ def make_resolver(args) -> Resolver:
     if raw.lower() == "system":
         return Resolver(timeout=args.timeout, system=True)
     servers = [part.strip() for part in raw.split(",") if part.strip()]
+    invalid = []
+    for server in servers:
+        try:
+            ipaddress.ip_address(server)
+        except ValueError:
+            invalid.append(server)
+    if invalid:
+        raise SystemExit(
+            f"invalid DNS server(s): {', '.join(invalid)} (use IP addresses or 'system')"
+        )
     return Resolver(servers=servers or None, timeout=args.timeout)
 
 
