@@ -127,16 +127,26 @@ def parse_ports(spec: str | None) -> list[tuple[int, str]]:
     for chunk in spec.split(","):
         chunk = chunk.strip()
         if not chunk:
-            continue
+            raise SystemExit(f"invalid port spec: {spec!r}")
         try:
             if "-" in chunk:
-                start, end = chunk.split("-", 1)
-                ports.extend(range(int(start), int(end) + 1))
+                if chunk.count("-") != 1:
+                    raise ValueError
+                start_text, end_text = chunk.split("-", 1)
+                start, end = int(start_text), int(end_text)
+                if start > end:
+                    raise SystemExit(f"invalid port range (start exceeds end): {chunk!r}")
+                if not (1 <= start <= 65535 and 1 <= end <= 65535):
+                    raise SystemExit(f"port numbers must be between 1 and 65535: {chunk!r}")
+                ports.extend(range(start, end + 1))
             else:
-                ports.append(int(chunk))
+                port = int(chunk)
+                if not 1 <= port <= 65535:
+                    raise SystemExit(f"port numbers must be between 1 and 65535: {chunk!r}")
+                ports.append(port)
         except ValueError as exc:
             raise SystemExit(f"invalid port spec: {chunk!r}") from exc
-    seen = list(dict.fromkeys(port for port in ports if 0 < port < 65536))
+    seen = list(dict.fromkeys(ports))
     return [(port, PORT_NAMES.get(port, "")) for port in seen]
 
 
@@ -167,9 +177,21 @@ async def run(
             return
         open_ports.append({"ip": ip, "port": port, "service": service or PORT_NAMES.get(port, ""), "banner": text})
 
-    tasks = [asyncio.create_task(probe(ip, port, service)) for ip in ips for port, service in port_list]
-    if tasks:
-        await asyncio.gather(*tasks)
+    # Use a fixed-size worker pool. Full scans must not allocate one Task
+    # for every host/port pair.
+    work = iter((ip, port, service) for ip in ips for port, service in port_list)
+    worker_count = min(max(1, concurrency), len(ips) * len(port_list))
+
+    async def worker() -> None:
+        while True:
+            try:
+                ip, port, service = next(work)
+            except StopIteration:
+                return
+            await probe(ip, port, service)
+
+    if worker_count:
+        await asyncio.gather(*(worker() for _ in range(worker_count)))
 
     open_ports.sort(key=lambda item: (item["ip"], item["port"]))
     if open_ports:

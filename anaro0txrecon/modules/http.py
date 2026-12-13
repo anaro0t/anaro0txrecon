@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from ..net import HttpResponse, http_get
 from ..ui import Console
@@ -101,8 +101,20 @@ def _tech(response: HttpResponse) -> list[str]:
     return found
 
 
-async def probe(host: str, *, timeout: float = 8.0, follow: bool = True) -> dict:
+async def probe(
+    host: str,
+    *,
+    timeout: float = 8.0,
+    follow: bool = True,
+    allowed_hosts: set[str] | None = None,
+) -> dict:
     base = host if "://" in host else f"https://{host}/"
+    initial = urlsplit(base)
+    if initial.scheme not in ("http", "https") or not initial.hostname or initial.username or initial.password:
+        return {"host": host, "url": base, "status": 0, "title": "", "server": "",
+                "content_type": "", "tech": [], "tls": {}, "chain": [],
+                "elapsed": 0.0, "error": "unsupported or invalid URL"}
+    permitted = {item.lower().rstrip(".") for item in (allowed_hosts or {initial.hostname})}
     response = await http_get(base, timeout=timeout)
     if response.error:
         fallback = f"http://{host}/" if "://" not in host else base.replace("https://", "http://", 1)
@@ -119,6 +131,18 @@ async def probe(host: str, *, timeout: float = 8.0, follow: bool = True) -> dict
         if not location or len(chain) >= 5:
             break
         target = urljoin(current.url, location)
+        parsed_target = urlsplit(target)
+        target_host = (parsed_target.hostname or "").lower().rstrip(".")
+        # Follow only HTTP(S) redirects to hosts explicitly present in this
+        # probe batch. This avoids becoming an unrestricted redirect crawler.
+        if (
+            parsed_target.scheme not in ("http", "https")
+            or not target_host
+            or parsed_target.username
+            or parsed_target.password
+            or target_host not in permitted
+        ):
+            break
         if target in seen:
             break
         seen.add(target)
@@ -152,15 +176,35 @@ async def run(
     con.header(f"HTTP \u00b7 {len(hosts)} host(s)")
     semaphore = asyncio.Semaphore(max(1, concurrency))
     results: list[dict] = []
+    allowed_hosts = set()
+    for item in hosts:
+        parsed = urlsplit(item if "://" in item else f"https://{item}/")
+        if parsed.hostname:
+            allowed_hosts.add(parsed.hostname.lower().rstrip("."))
 
     async def worker(host: str) -> None:
         async with semaphore:
             try:
-                results.append(await probe(host, timeout=timeout, follow=follow))
+                results.append(await probe(
+                    host, timeout=timeout, follow=follow, allowed_hosts=allowed_hosts
+                ))
             except Exception as exc:  # never let one host kill the batch
                 results.append({"host": host, "error": f"{type(exc).__name__}: {exc}"})
 
-    await asyncio.gather(*(worker(host) for host in hosts[:max_hosts]))
+    selected_hosts = hosts[:max_hosts]
+    host_iter = iter(selected_hosts)
+    worker_count = min(max(1, concurrency), len(selected_hosts))
+
+    async def bounded_worker() -> None:
+        while True:
+            try:
+                host = next(host_iter)
+            except StopIteration:
+                return
+            await worker(host)
+
+    if worker_count:
+        await asyncio.gather(*(bounded_worker() for _ in range(worker_count)))
     results.sort(key=lambda item: item["host"])
 
     for result in results:

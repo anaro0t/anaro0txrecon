@@ -266,7 +266,15 @@ async def _cmd_scan(args, con, resolver) -> dict:
     dns_result = await dns_task
     subs_result = await subs_task
 
-    ips = sorted(set(dns_result.get("A", [])) | set(dns_result.get("AAAA", [])))
+    # Include addresses resolved from discovered in-scope subdomains, not
+    # only the apex domain. Keep the hostname-to-address map in the report so
+    # shared hosting/CDN addresses remain attributable to their discovered names.
+    host_ips: dict[str, list[str]] = {domain: sorted(
+        set(dns_result.get("A", [])) | set(dns_result.get("AAAA", []))
+    )}
+    for item in subs_result.get("found", []):
+        host_ips[item["host"]] = sorted(set(item.get("ips", [])))
+    ips = sorted({ip for values in host_ips.values() for ip in values})
     ports_con = Console(
         color=con.color,
         silent=con.silent,
@@ -318,6 +326,7 @@ async def _cmd_scan(args, con, resolver) -> dict:
         "whois": whois_result,
         "subdomains": subs_result,
         "ports": ports_result,
+        "host_ips": host_ips,
         "http": http_result,
     }
     if args.wayback:
