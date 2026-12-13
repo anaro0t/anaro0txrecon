@@ -66,8 +66,10 @@ class PortTests(unittest.TestCase):
         self.assertEqual(dict(parse_ports("80-81"))[80], "http")
 
     def test_invalid(self) -> None:
-        with self.assertRaises(SystemExit):
-            parse_ports("80-nope")
+        for spec in ("80-nope", "0", "65536", "9000-8000", "80,"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(SystemExit):
+                    parse_ports(spec)
 
 
 class HTTPTests(unittest.TestCase):
@@ -133,6 +135,37 @@ class HTTPIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, 200)
         self.assertIn(b"<title>Chunk Test</title>", result.body)
         self.assertNotIn(b"\r\n5\r\n", result.body)
+
+    async def test_redirect_outside_allowed_hosts_is_not_followed(self) -> None:
+        requested: list[bytes] = []
+        port = 0
+
+        async def handle(reader, writer):
+            request = await reader.read(1024)
+            requested.append(request.split(b" ", 2)[1])
+            writer.write(
+                b"HTTP/1.1 302 Found\\r\\n"
+                b"Location: http://example.org/outside\\r\\n"
+                b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+            )
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            result = await probe(
+                f"http://127.0.0.1:{port}/",
+                timeout=5,
+                allowed_hosts={"127.0.0.1"},
+            )
+        finally:
+            server.close()
+            await server.wait_closed()
+
+        self.assertEqual(result["status"], 302)
+        self.assertEqual(len(result["chain"]), 1)
+        self.assertEqual(requested, [b"/"])
 
     async def test_redirect_chain_and_title(self) -> None:
         async def handle(reader, writer):
