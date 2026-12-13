@@ -191,7 +191,20 @@ async def run(
             except Exception as exc:  # never let one host kill the batch
                 results.append({"host": host, "error": f"{type(exc).__name__}: {exc}"})
 
-    await asyncio.gather(*(worker(host) for host in hosts[:max_hosts]))
+    selected_hosts = hosts[:max_hosts]
+    host_iter = iter(selected_hosts)
+    worker_count = min(max(1, concurrency), len(selected_hosts))
+
+    async def bounded_worker() -> None:
+        while True:
+            try:
+                host = next(host_iter)
+            except StopIteration:
+                return
+            await worker(host)
+
+    if worker_count:
+        await asyncio.gather(*(bounded_worker() for _ in range(worker_count)))
     results.sort(key=lambda item: item["host"])
 
     for result in results:
