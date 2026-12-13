@@ -93,7 +93,7 @@ async def run(domain: str, con: Console, *, limit: int = 200, timeout: float = 9
         con.field("extensions", top)
 
     for item in urls[:15]:
-        con.bullet(con.paint("90", item["timestamp"]) + "  " + item["url"])
+        con.bullet(con.paint("90", con.safe(item["timestamp"])) + "  " + con.safe(item["url"]))
     if len(urls) > 15:
         con.note(f"... and {len(urls) - 15} more (use --json / -o to keep them all)")
 

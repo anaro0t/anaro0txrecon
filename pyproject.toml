@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "anaro0txrecon"
-version = "0.1.1"
+version = "0.1.2"
 description = "Async recon toolkit: DNS, subdomains, ports, HTTP, WHOIS/ASN, Wayback, crt.sh"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "anaro0t" }]
 keywords = ["recon", "osint", "dns", "subdomains", "portscan", "whois", "cli"]
 classifiers = [
@@ -18,6 +19,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Environment :: Console",
   "Topic :: Security",
 ]
@@ -33,10 +35,9 @@ anaro0txrecon = "anaro0txrecon.cli:main"
 
 [tool.setuptools]
 packages = ["anaro0txrecon", "anaro0txrecon.modules"]
-license-files = ["LICENSE"]
 
 [tool.setuptools.package-data]
-anaro0txrecon = ["data/*.txt"]
+anaro0txrecon = ["*.txt"]
 
 [tool.ruff]
 target-version = "py39"

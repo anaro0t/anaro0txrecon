@@ -1,12 +1,15 @@
-"""Offline unit tests: no network access required."""
+"""Offline unit tests: no network access required (localhost only)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import struct
 import unittest
 
-from anaro0txrecon import net
+from anaro0txrecon import net, ui
 from anaro0txrecon.cli import normalize_target
+from anaro0txrecon.modules.certs import _clean_names
+from anaro0txrecon.modules.http import probe
 from anaro0txrecon.modules.ports import parse_ports
 from anaro0txrecon.modules.subdomains import load_wordlist
 
@@ -54,6 +57,8 @@ class PortTests(unittest.TestCase):
     def test_named_specs(self) -> None:
         self.assertEqual(len(parse_ports("top20")), 20)
         self.assertEqual(len(parse_ports("top100")), 100)
+        self.assertEqual(len(parse_ports("all")), 1024)
+        self.assertEqual(len(parse_ports("full")), 65535)
 
     def test_ranges_and_dedup(self) -> None:
         ports = [port for port, _ in parse_ports("22,80-82,80")]
@@ -84,6 +89,83 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(reason, "")
         self.assertEqual(headers, {"x": "y"})
 
+    def test_dechunk(self) -> None:
+        raw = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+        self.assertEqual(net._dechunk(raw), b"hello world")
+
+    def test_dechunk_garbage(self) -> None:
+        self.assertEqual(net._dechunk(b"not a chunked body"), b"")
+
+    def test_sanitize_strips_control_characters(self) -> None:
+        clean = ui.sanitize("a\x1b[31mb\x00c")
+        self.assertNotIn("\x1b", clean)
+        self.assertNotIn("\x00", clean)
+        self.assertEqual(clean, "a [31mb c")
+
+
+class HTTPIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chunked_body_decoded(self) -> None:
+        async def handle(reader, writer):
+            await reader.read(1024)
+            body = b"<html><title>Chunk Test</title>hello</html>"
+            out = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Content-Type: text/html\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            for i in range(0, len(body), 5):
+                chunk = body[i : i + 5]
+                out += f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n"
+            out += b"0\r\n\r\n"
+            writer.write(out)
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            result = await net.http_get(f"http://127.0.0.1:{port}/", timeout=5)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+        self.assertEqual(result.status, 200)
+        self.assertIn(b"<title>Chunk Test</title>", result.body)
+        self.assertNotIn(b"\r\n5\r\n", result.body)
+
+    async def test_redirect_chain_and_title(self) -> None:
+        async def handle(reader, writer):
+            request = await reader.read(1024)
+            path = request.split(b" ", 2)[1]
+            if path == b"/":
+                writer.write(
+                    b"HTTP/1.1 302 Found\r\nLocation: /next\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+            else:
+                body = b"<html><title>Next Page</title></html>"
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: "
+                    + str(len(body)).encode()
+                    + b"\r\nConnection: close\r\n\r\n"
+                    + body
+                )
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            result = await probe(f"http://127.0.0.1:{port}/", timeout=5)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(result["title"], "Next Page")
+        self.assertEqual([hop["status"] for hop in result["chain"]], [302, 200])
+
 
 class TargetTests(unittest.TestCase):
     def test_forms(self) -> None:
@@ -92,9 +174,24 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(normalize_target("user@example.com"), "example.com")
         self.assertEqual(normalize_target("example.com."), "example.com")
 
+    def test_ipv6(self) -> None:
+        self.assertEqual(normalize_target("[2001:db8::1]:8443"), "2001:db8::1")
+        self.assertEqual(normalize_target("2001:db8::1"), "2001:db8::1")
+
+    def test_idn(self) -> None:
+        self.assertEqual(normalize_target("münchen.de"), "xn--mnchen-3ya.de")
+
     def test_invalid(self) -> None:
         with self.assertRaises(SystemExit):
             normalize_target("not a domain")
+
+
+class CertTests(unittest.TestCase):
+    def test_clean_names(self) -> None:
+        entries = [
+            {"name_value": "*.Example.com\nwww.example.com", "common_name": "example.com"}
+        ]
+        self.assertEqual(_clean_names(entries), ["example.com", "www.example.com"])
 
 
 class WordlistTests(unittest.TestCase):

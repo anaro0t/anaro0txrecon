@@ -67,6 +67,11 @@ def normalize_target(raw: str) -> str:
     elif target.count(":") == 1:
         target = target.rsplit(":", 1)[0]
     target = target.strip(".").lower()
+    if target and not target.isascii():
+        try:
+            target = target.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise SystemExit(f"invalid target: {raw!r}") from exc
     if not target or not HOST_RE.match(target):
         raise SystemExit(f"invalid target: {raw!r}")
     return target
@@ -88,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--resolver",
         default="1.1.1.1,8.8.8.8",
         metavar="LIST",
-        help="comma separated DNS servers, or 'system' (default: 1.1.1.1,8.8.8.8)",
+        help="comma separated DNS servers, or 'system' (OS resolver for A/AAAA only)",
     )
     common.add_argument("--no-color", action="store_true", help="disable ANSI colors")
     common.add_argument("-v", "--verbose", action="store_true", help="show extra detail")
@@ -110,7 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
         return sp
 
     scan = command("scan", "full recon run (dns + whois + subdomains + ports + http)", _cmd_scan)
-    scan.add_argument("--ports", default="top20", help="'top20', 'top100', '1-1024' or comma list")
+    scan.add_argument(
+        "--ports",
+        default="top20",
+        help="'top20', 'top100', '1-1024', 'full' (1-65535) or a comma list",
+    )
     scan.add_argument("--max-hosts", type=int, default=25, help="max hosts to probe over HTTP")
     scan.add_argument("--passive", action="store_true", help="also pull subdomains from crt.sh")
     scan.add_argument("--show-wildcard", action="store_true", help="keep wildcard DNS matches")
@@ -125,7 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     subs.add_argument("--show-wildcard", action="store_true", help="keep wildcard DNS matches")
 
     port = command("ports", "TCP connect scan with banner grabbing", _cmd_ports)
-    port.add_argument("--ports", default="top20", help="'top20', 'top100', '1-1024' or comma list")
+    port.add_argument(
+        "--ports",
+        default="top20",
+        help="'top20', 'top100', '1-1024', 'full' (1-65535) or a comma list",
+    )
     port.add_argument("--banner", action=argparse.BooleanOptionalAction, default=True, help="grab service banners")
 
     http = command("http", "probe HTTP(S): status, title, tech, TLS", _cmd_http)
@@ -226,43 +239,87 @@ async def _cmd_certs(args, con, resolver) -> dict:
 
 async def _cmd_scan(args, con, resolver) -> dict:
     domain = normalize_target(args.target)
-    results: dict = {"target": domain}
 
-    results["dns"] = await dns_mod.run(domain, resolver, con)
-    results["whois"] = await whois_mod.run(domain, resolver, con, asn=True)
-    subs = await subdomains_mod.run(
-        domain,
-        resolver,
-        con,
-        concurrency=args.concurrency,
-        passive=args.passive,
-        show_wildcard=args.show_wildcard,
-        timeout=args.timeout,
+    # DNS, WHOIS and subdomain enumeration do not depend on each other, so run
+    # them together. WHOIS output is buffered and flushed at the end because it
+    # is often the slowest step and would otherwise hide the interesting data.
+    whois_con = Console(
+        color=con.color,
+        silent=con.silent,
+        verbose=con.verbose,
+        buffer=True,
     )
-    results["subdomains"] = subs
-
-    ips = sorted(set(results["dns"].get("A", [])) | set(results["dns"].get("AAAA", [])))
-    if ips:
-        results["ports"] = await ports_mod.run(
-            ips,
+    dns_task = asyncio.create_task(dns_mod.run(domain, resolver, con))
+    whois_task = asyncio.create_task(whois_mod.run(domain, resolver, whois_con, asn=True))
+    subs_task = asyncio.create_task(
+        subdomains_mod.run(
+            domain,
+            resolver,
             con,
-            ports=args.ports,
-            concurrency=max(args.concurrency * 4, 100),
-            timeout=min(3.0, max(1.0, args.timeout)),
+            concurrency=args.concurrency,
+            passive=args.passive,
+            show_wildcard=args.show_wildcard,
+            timeout=args.timeout,
+        )
+    )
+
+    dns_result = await dns_task
+    subs_result = await subs_task
+
+    ips = sorted(set(dns_result.get("A", [])) | set(dns_result.get("AAAA", [])))
+    ports_con = Console(
+        color=con.color,
+        silent=con.silent,
+        verbose=con.verbose,
+        buffer=True,
+    )
+    ports_task = None
+    if ips:
+        ports_task = asyncio.create_task(
+            ports_mod.run(
+                ips,
+                ports_con,
+                ports=args.ports,
+                concurrency=max(args.concurrency * 4, 100),
+                timeout=min(3.0, max(1.0, args.timeout)),
+            )
         )
     else:
         con.warn("no A/AAAA records - skipping port scan")
-        results["ports"] = {"targets": [], "open": []}
 
-    hosts = [domain] + [item["host"] for item in subs.get("found", [])]
-    results["http"] = await http_mod.run(
-        hosts,
-        con,
-        timeout=max(5.0, args.timeout + 3.0),
-        concurrency=min(10, max(1, args.concurrency)),
-        max_hosts=max(1, args.max_hosts),
+    http_con = Console(
+        color=con.color,
+        silent=con.silent,
+        verbose=con.verbose,
+        buffer=True,
+    )
+    hosts = [domain] + [item["host"] for item in subs_result.get("found", [])]
+    http_task = asyncio.create_task(
+        http_mod.run(
+            hosts,
+            http_con,
+            timeout=max(5.0, args.timeout + 3.0),
+            concurrency=min(10, max(1, args.concurrency)),
+            max_hosts=max(1, args.max_hosts),
+        )
     )
 
+    # flush in a stable order even though ports/http/whois run concurrently
+    ports_result = await ports_task if ports_task else {"targets": [], "open": []}
+    http_result = await http_task
+    whois_result = await whois_task
+    ports_con.flush()
+    http_con.flush()
+    whois_con.flush()
+
+    results: dict = {
+        "target": domain,
+        "dns": dns_result,
+        "whois": whois_result,
+        "subdomains": subs_result,
+        "ports": ports_result,
+        "http": http_result,
+    }
     if args.wayback:
         results["wayback"] = await wayback_mod.run(domain, con)
     if args.certs:
@@ -308,7 +365,11 @@ def _write_json(path: str, payload: dict) -> None:
 
 
 async def _dispatch(args) -> int:
-    con = Console(color=False if args.no_color else None, silent=args.json)
+    con = Console(
+        color=False if args.no_color else None,
+        silent=args.json,
+        verbose=args.verbose,
+    )
     if not args.json:
         con.banner(__version__)
 

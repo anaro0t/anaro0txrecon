@@ -74,11 +74,7 @@ def _title(response: HttpResponse) -> str:
     match = TITLE_RE.search(response.body)
     if not match:
         return ""
-    raw = match.group(1)
-    try:
-        text = raw.decode("utf-8", "replace")
-    except Exception:
-        text = raw.decode("latin-1", "replace")
+    text = match.group(1).decode("utf-8", "replace")
     text = re.sub(r"\s+", " ", text).strip()
     return text[:120]
 
@@ -168,24 +164,30 @@ async def run(
     results.sort(key=lambda item: item["host"])
 
     for result in results:
-        host = result["host"]
+        host = con.safe(result["host"])
         if result.get("error"):
-            con.bullet(f"{con.paint('90', host.ljust(32))} {con.paint('31', 'error')} {result['error']}")
+            con.bullet(
+                f"{con.paint('90', host.ljust(32))} {con.paint('31', 'error')} {con.safe(result['error'])}"
+            )
             continue
         status = con.status(result["status"])
-        line = f"{status} {con.paint('1', result['url'])}"
+        line = f"{status} {con.paint('1', con.safe(result['url']))}"
         if result["title"]:
             dash = con.paint("90", "\u2014")
-            line += f"  {dash} {result['title']}"
+            line += f"  {dash} {con.safe(result['title'])}"
         con.bullet(line)
         details = []
         if result["server"]:
-            details.append(f"server={result['server']}")
+            details.append(f"server={con.safe(result['server'])}")
         if result["tech"]:
-            details.append("tech=" + ", ".join(result["tech"]))
+            details.append("tech=" + ", ".join(con.safe(t) for t in result["tech"]))
         if result["tls"]:
             cert = result["tls"]
-            tls_bits = [cert.get("subject", ""), cert.get("issuer", ""), cert.get("not_after", "")]
+            tls_bits = [
+                con.safe(cert.get("subject", "")),
+                con.safe(cert.get("issuer", "")),
+                con.safe(cert.get("not_after", "")),
+            ]
             details.append("tls=" + "/".join(bit for bit in tls_bits if bit))
         if len(result["chain"]) > 1:
             hops = " \u2192 ".join(f"{hop['status']}" for hop in result["chain"])

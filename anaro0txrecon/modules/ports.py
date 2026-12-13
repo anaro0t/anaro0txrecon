@@ -120,6 +120,8 @@ def parse_ports(spec: str | None) -> list[tuple[int, str]]:
         return TOP_PORTS[:100]
     if spec in ("all", "1-1024"):
         return [(port, PORT_NAMES.get(port, "")) for port in range(1, 1025)]
+    if spec in ("full", "1-65535"):
+        return [(port, PORT_NAMES.get(port, "")) for port in range(1, 65536)]
 
     ports: list[int] = []
     for chunk in spec.split(","):
@@ -172,7 +174,7 @@ async def run(
     open_ports.sort(key=lambda item: (item["ip"], item["port"]))
     if open_ports:
         rows = [
-            [f"{item['ip']}:{item['port']}", item["service"], item["banner"] or ""]
+            [f"{item['ip']}:{item['port']}", item["service"], con.safe(item["banner"] or "")]
             for item in open_ports
         ]
         con.table(rows, headers=["TARGET", "SERVICE", "BANNER"])

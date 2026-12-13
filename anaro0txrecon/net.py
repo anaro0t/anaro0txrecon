@@ -447,10 +447,15 @@ async def http_get(
         return HttpResponse(url, error=detail, elapsed=time.perf_counter() - started)
 
     response = HttpResponse(url)
+    host_header = host
+    if ":" in host_header:
+        host_header = f"[{host_header}]"
+    if parts.port and parts.port != (443 if scheme == "https" else 80):
+        host_header += f":{parts.port}"
     try:
         request = (
             f"GET {path} HTTP/1.1\r\n"
-            f"Host: {parts.netloc}\r\n"
+            f"Host: {host_header}\r\n"
             f"User-Agent: {user_agent}\r\n"
             "Accept: */*\r\n"
             "Accept-Encoding: identity\r\n"
@@ -479,7 +484,10 @@ async def http_get(
             if not chunk:
                 break
             body += chunk
-        response.body = bytes(body[:max_body])
+        raw_body = bytes(body[:max_body])
+        if "chunked" in response.headers.get("transfer-encoding", "").lower():
+            raw_body = _dechunk(raw_body, max_body)
+        response.body = raw_body
 
         ssl_object = writer.get_extra_info("ssl_object")
         if ssl_object is not None:
@@ -496,6 +504,27 @@ async def http_get(
         except Exception:
             pass
     return response
+
+
+def _dechunk(data: bytes, limit: int = 200_000) -> bytes:
+    """Decode a chunked transfer-encoded body (best effort)."""
+    out = bytearray()
+    index = 0
+    while index < len(data) and len(out) < limit:
+        line_end = data.find(b"\r\n", index)
+        if line_end < 0:
+            break
+        size_text = data[index:line_end].split(b";", 1)[0].strip()
+        try:
+            size = int(size_text, 16)
+        except ValueError:
+            break
+        index = line_end + 2
+        if size == 0:
+            break
+        out += data[index : index + size]
+        index += size + 2
+    return bytes(out[:limit])
 
 
 async def _read_head(reader: asyncio.StreamReader, limit: int = 65_536) -> bytes:

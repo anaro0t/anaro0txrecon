@@ -18,9 +18,24 @@ Async recon toolkit for the command line — **stdlib only**, no third-party dep
 | `whois` | registration data over TCP/43 (IANA `refer:` discovery) + ASN / org via Team Cymru DNS |
 | `wayback` | historical URLs from the Wayback Machine CDX API |
 | `certs` | subdomains from Certificate Transparency via crt.sh, optional DNS verification |
-| `scan` | runs dns → whois → subdomains → ports → http in one pass |
+| `scan` | runs dns, whois, subdomains, ports and http in one pass (dns/whois/subdomains start together) |
 
 ## Install
+
+From GitHub:
+
+```powershell
+python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git"
+anaro0txrecon --version
+```
+
+Pinned to the latest release:
+
+```powershell
+python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git@v0.1.2"
+```
+
+For development, install the local checkout in editable mode:
 
 ```powershell
 cd "C:\Users\anany\Documents\Default Project"
@@ -53,6 +68,7 @@ anaro0txrecon dns example.com
 anaro0txrecon subdomains example.com --passive          # + crt.sh names
 anaro0txrecon subdomains example.com --wordlist names.txt --concurrency 100
 anaro0txrecon ports example.com --ports 1-1024 --no-banner
+anaro0txrecon ports example.com --ports full              # 1-65535 (slow)
 anaro0txrecon http example.com --max-hosts 50 --follow
 anaro0txrecon whois example.com --raw
 anaro0txrecon wayback example.com --limit 500
@@ -65,7 +81,7 @@ anaro0txrecon certs example.com --verify
 | --- | --- | --- |
 | `--timeout SEC` | `3.0` | per-operation network timeout |
 | `--concurrency N` | `50` | parallel tasks |
-| `--resolver LIST` | `1.1.1.1,8.8.8.8` | DNS servers, or `system` (uses the OS resolver for A/AAAA) |
+| `--resolver LIST` | `1.1.1.1,8.8.8.8` | DNS servers, or `system` (OS resolver for A/AAAA; other record types still use public DNS) |
 | `--json` | off | print only machine-readable JSON |
 | `-o FILE` | — | write the JSON result to a file |
 | `--no-color` | auto | disable ANSI colors (auto-off when piped) |
@@ -77,12 +93,6 @@ Every command returns one object; `-o report.json` writes it and `--json` prints
 
 ```powershell
 anaro0txrecon scan example.com --json -o report.json
-```
-
-Pinned install of the latest release:
-
-```powershell
-python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git@v0.1.1"
 ```
 
 ```json
@@ -98,10 +108,11 @@ python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git@v0.1.1"
 
 ## How it works
 
-* `anaro0txrecon/net.py` implements the DNS wire protocol over UDP with a TCP fallback on truncation, follows CNAME chains, reads Team Cymru TXT records, speaks raw HTTP/1.1 over `asyncio`, and reads TLS certificate fields from DER.
-* Every scan is fully async with a semaphore cap, so a full run on a mid-sized domain takes a few seconds.
+* `anaro0txrecon/net.py` implements the DNS wire protocol over UDP with a TCP fallback on truncation, follows CNAME chains, reads Team Cymru TXT records, speaks raw HTTP/1.1 over `asyncio` (including chunked bodies), and reads TLS certificate fields from DER.
+* Every scan is fully async with a semaphore cap; DNS, WHOIS and subdomain enumeration run concurrently, so a full run on a mid-sized domain takes a few seconds.
 * Wildcard DNS is detected with three random labels; candidates that only resolve to the wildcard address set are hidden (use `--show-wildcard` to keep them).
 * Certificate and Wayback results are filtered/limited so noisy third-party SANs and huge archives stay manageable.
+* Terminal output strips control characters from server-controlled data (banners, titles, DNS records, archived URLs) so a hostile host cannot inject escape sequences.
 
 ## Tests
 
@@ -109,7 +120,7 @@ python -m pip install "git+https://github.com/anaro0t/anaro0txrecon.git@v0.1.1"
 python -m unittest discover -s tests -v
 ```
 
-The tests are fully offline (DNS packet codec, port spec parser, target normalisation, wordlist).
+The tests are fully offline (DNS packet codec, chunked-body decoding, HTTP parser, localhost redirects, port spec parser, target normalisation incl. IDN/IPv6, wordlist, output sanitising).
 
 ## Notes
 

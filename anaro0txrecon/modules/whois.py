@@ -102,8 +102,13 @@ async def whois_query(server: str, query: str, timeout: float = 10.0) -> str:
 
 
 def _printable(text: str) -> str:
-    """Strip control characters that some WHOIS servers embed in output."""
+    """Strip control characters from a single-line WHOIS field."""
     return "".join(ch if (ch.isprintable() or ch == "\t") else " " for ch in text)
+
+
+def _printable_block(text: str) -> str:
+    """Strip control characters but keep line breaks for the raw response."""
+    return "".join(ch if (ch in "\n\r\t" or ch.isprintable()) else " " for ch in text)
 
 
 def _first(pattern_list: list[str], text: str) -> str:
@@ -142,7 +147,7 @@ async def whois_domain(domain: str, *, timeout: float = 10.0) -> dict:
         info["error"] = f"{server}: {exc}"
         return info
 
-    info["raw"] = _printable(raw)
+    info["raw"] = _printable_block(raw)
     for key, patterns in FIELD_PATTERNS.items():
         info[key] = _first(patterns, raw)
     info["nameservers"] = sorted({_printable(ns.lower().rstrip(".")) for ns in NS_PATTERN.findall(raw)})
@@ -218,6 +223,9 @@ async def run(
             for line in info["raw"].splitlines():
                 if line.strip():
                     con.note(line)
+        else:
+            # keep JSON payloads small unless the user explicitly asked for it
+            info.pop("raw", None)
 
     if asn:
         try:

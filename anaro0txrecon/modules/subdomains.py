@@ -8,8 +8,7 @@ from pathlib import Path
 from ..net import DNSQueryError, Resolver
 from ..ui import Console
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-BUILTIN_WORDLIST = DATA_DIR / "subdomains.txt"
+BUILTIN_WORDLIST = Path(__file__).resolve().parent.parent / "subdomains.txt"
 
 
 def load_wordlist(path: str | None) -> list[str]:
