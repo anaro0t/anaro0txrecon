@@ -144,9 +144,9 @@ class HTTPIntegrationTests(unittest.IsolatedAsyncioTestCase):
             request = await reader.read(1024)
             requested.append(request.split(b" ", 2)[1])
             writer.write(
-                b"HTTP/1.1 302 Found\\r\\n"
-                b"Location: http://example.org/outside\\r\\n"
-                b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+                b"HTTP/1.1 302 Found\r\n"
+                b"Location: http://example.org/outside\r\n"
+                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
             )
             await writer.drain()
             writer.close()
