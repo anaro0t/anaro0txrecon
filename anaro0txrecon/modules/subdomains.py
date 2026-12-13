@@ -116,9 +116,21 @@ async def run(
             return
         found.append({"host": host, "ips": ips, "cnames": cnames, "source": source})
 
-    tasks = [asyncio.create_task(check(label, src)) for label, src in candidates.items()]
-    if tasks:
-        await asyncio.gather(*tasks)
+    # Keep task count bounded even when passive certificate sources return
+    # a very large candidate set.
+    work = iter(candidates.items())
+    worker_count = min(max(1, concurrency), len(candidates))
+
+    async def worker() -> None:
+        while True:
+            try:
+                label, source = next(work)
+            except StopIteration:
+                return
+            await check(label, source)
+
+    if worker_count:
+        await asyncio.gather(*(worker() for _ in range(worker_count)))
 
     found.sort(key=lambda item: item["host"])
     if found:
